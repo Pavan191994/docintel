@@ -1,0 +1,29 @@
+# secrets
+.env
+.env.local
+*.pem
+*.key
+
+# data - never commit corpora
+data/raw/
+data/processed/
+eval/results/*.json
+!eval/results/.gitkeep
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# node
+node_modules/
+.next/
+dist/
+
+# os / editor
+.DS_Store
+.vscode/settings.json

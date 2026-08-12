@@ -1,0 +1,28 @@
+name: eval
+
+on:
+  push: { branches: [main] }
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install ruff
+      - run: ruff check src eval
+
+  evaluate:
+    runs-on: ubuntu-latest
+    # enable once the golden set exists (week 3)
+    if: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install -r requirements.txt
+      - run: python -m eval.runners.run_suite --version v1 --fail-under 0.85
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
