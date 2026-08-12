@@ -1,0 +1,31 @@
+from pydantic import BaseModel, Field
+
+
+class QueryRequest(BaseModel):
+    question: str = Field(min_length=3, max_length=2000)
+    tenant_slug: str = "demo"
+    pipeline: str | None = None          # override v0/v1 per request
+    top_k: int = Field(default=5, ge=1, le=50)
+
+
+class Citation(BaseModel):
+    chunk_id: int
+    document_title: str
+    page_number: int | None = None
+    product: str | None = None
+    version: str | None = None
+    snippet: str
+
+
+class QueryResponse(BaseModel):
+    answer: str
+    citations: list[Citation]
+    pipeline: str
+    latency_ms: int
+
+
+class UploadResponse(BaseModel):
+    document_id: int
+    title: str
+    tenant_slug: str
+    status: str
