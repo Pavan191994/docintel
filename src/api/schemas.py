@@ -6,6 +6,8 @@ class QueryRequest(BaseModel):
     tenant_slug: str = "demo"
     pipeline: str | None = None          # override v0/v1 per request
     top_k: int = Field(default=5, ge=1, le=50)
+    product: str | None = None      # filter: 'postgresql' | 'kubernetes'
+    version: str | None = None      # filter: '13' | '16' | '1.24' | '1.31'
 
 
 class Citation(BaseModel):

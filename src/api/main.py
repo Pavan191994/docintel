@@ -5,9 +5,11 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 
-from src.api.schemas import QueryRequest, QueryResponse, UploadResponse
+from src.api.schemas import Citation, QueryRequest, QueryResponse, UploadResponse
 from src.common.db import close_pool, get_conn, open_pool
 from src.common.settings import settings
+from src.generation.answer import generate_answer
+from src.retrieval.dense import dense_search
 
 
 @asynccontextmanager
@@ -80,12 +82,27 @@ async def query(req: QueryRequest):
     pipeline = req.pipeline or settings.pipeline_version
 
     async with get_conn() as conn:
-        await _tenant_id(conn, req.tenant_slug)
+        tid = await _tenant_id(conn, req.tenant_slug)
+        chunks = await dense_search(
+            conn, req.question, tid, pipeline,
+            top_k=req.top_k, product=req.product, version=req.version,
+        )
 
-    # retrieval + generation land here on Saturday
+    answer, usage = await generate_answer(req.question, chunks)
+
     return QueryResponse(
-        answer="not implemented yet",
-        citations=[],
+        answer=answer,
+        citations=[
+            Citation(
+                chunk_id=c["chunk_id"],
+                document_title=f"{c['product']} {c['version']}",
+                page_number=c.get("page_number"),
+                product=c.get("product"),
+                version=c.get("version"),
+                snippet=c["content"][:200],
+            )
+            for c in chunks
+        ],
         pipeline=pipeline,
         latency_ms=int((time.perf_counter() - started) * 1000),
     )

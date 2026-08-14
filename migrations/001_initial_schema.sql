@@ -38,7 +38,7 @@ CREATE TABLE chunks (
     product        TEXT,
     version        TEXT,
     content_type   TEXT DEFAULT 'prose',   -- 'prose' | 'table' | 'code'
-    embedding      VECTOR(1024),
+    embedding      VECTOR(384),
     tsv            TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );

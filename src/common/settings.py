@@ -8,6 +8,10 @@ class Settings(BaseSettings):
     pipeline_version: str = "v1"
     upload_dir: str = "data/uploads"
     max_upload_mb: int = 50
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_batch_size: int = 32
+    openai_api_key: str = ""
+    llm_model: str = "gpt-4o-mini"
 
 
 settings = Settings()
