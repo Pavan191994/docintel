@@ -1,0 +1,11 @@
+{
+    email kchauhanp2@gmail.com
+}
+
+demo.pavanchauhan.dev {
+    reverse_proxy ui:7860
+}
+
+api.pavanchauhan.dev {
+    reverse_proxy api:8000
+}

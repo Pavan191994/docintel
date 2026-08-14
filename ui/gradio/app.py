@@ -5,6 +5,9 @@ import requests
 
 API = "http://localhost:8000"
 
+import os
+API = os.getenv("API_URL", "http://localhost:8000")
+
 
 def ask(question, pipeline, product, version, top_k):
     payload = {
@@ -48,4 +51,5 @@ with gr.Blocks(title="DocIntel") as demo:
     btn.click(ask, [q, pipeline, product, version, top_k], [answer, sources, meta])
 
 if __name__ == "__main__":
-    demo.launch(server_port=7860)
+    #demo.launch(server_port=7860)
+    demo.launch(server_name="0.0.0.0", server_port=7860)
