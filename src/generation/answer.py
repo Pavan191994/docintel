@@ -1,4 +1,6 @@
-from openai import AsyncOpenAI
+import asyncio
+
+from openai import AsyncOpenAI, RateLimitError
 
 from src.common.settings import settings
 
@@ -32,20 +34,39 @@ def _format_context(chunks: list[dict]) -> str:
     return "\n\n---\n\n".join(parts)
 
 
-async def generate_answer(question: str, chunks: list[dict]) -> tuple[str, dict]:
-    """Returns (answer, usage). v0: no grounding check, no refusal enforcement."""
+async def generate_answer(
+    question: str, chunks: list[dict], max_retries: int = 6
+) -> tuple[str, dict]:
+    """Returns (answer, usage). v0: no grounding check, no refusal enforcement.
+
+    Retries on rate limits with exponential backoff. A 150-question eval run
+    pushes close to the Tier 1 200k tokens/minute ceiling, and without retry a
+    single 429 aborts the whole suite — losing every call already paid for.
+    """
     if not chunks:
         return "No relevant content found.", {}
 
-    resp = await get_client().chat.completions.create(
-        model=settings.llm_model,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user",
-             "content": f"Context:\n\n{_format_context(chunks)}\n\nQuestion: {question}"},
-        ],
-        temperature=0,   # deterministic — required for repeatable eval runs
-    )
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": f"Context:\n\n{_format_context(chunks)}\n\nQuestion: {question}",
+        },
+    ]
+
+    for attempt in range(max_retries):
+        try:
+            resp = await get_client().chat.completions.create(
+                model=settings.llm_model,
+                messages=messages,
+                temperature=0,  # deterministic — required for repeatable eval runs
+            )
+            break
+        except RateLimitError:
+            if attempt == max_retries - 1:
+                raise
+            # 1, 2, 4, 8, 16s — the TPM window refills within a minute
+            await asyncio.sleep(2**attempt)
 
     usage = {
         "prompt_tokens": resp.usage.prompt_tokens,
