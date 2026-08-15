@@ -1,6 +1,8 @@
 import asyncio
-from src.common.db import open_pool, close_pool, get_conn
+
+from src.common.db import close_pool, get_conn, open_pool
 from src.retrieval.dense import dense_search
+
 
 async def main():
     await open_pool()

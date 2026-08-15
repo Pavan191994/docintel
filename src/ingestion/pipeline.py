@@ -26,7 +26,8 @@ async def ingest_file(conn, path: str, tenant_id: int, pipeline_version: str,
 
     cur = await conn.execute(
         """
-        INSERT INTO documents (tenant_id, title, source_path, product, version, doc_type, page_count)
+        INSERT INTO documents
+            (tenant_id, title, source_path, product, version, doc_type, page_count)
         VALUES (%s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (tenant_id, source_path) DO UPDATE SET title = EXCLUDED.title
         RETURNING id

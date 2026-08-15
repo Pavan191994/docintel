@@ -1,11 +1,10 @@
 """Throwaway UI for v0. Replaced by Next.js in week 6 — do not polish."""
+import os
+
 import gradio as gr
 import requests
 
-
 API = "http://localhost:8000"
-
-import os
 API = os.getenv("API_URL", "http://localhost:8000")
 
 
