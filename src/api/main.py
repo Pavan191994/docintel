@@ -3,12 +3,16 @@ import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
 
 from src.agents.meta import answer_meta, classify
 from src.api.schemas import Citation, QueryRequest, QueryResponse, UploadResponse
 from src.common.db import close_pool, get_conn, open_pool
 from src.common.settings import settings
+from src.common.usage import queries_today, record_usage
 from src.generation.answer import generate_answer
 from src.retrieval.dense import dense_search
 
@@ -22,6 +26,11 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="DocIntel", version="0.1.0", lifespan=lifespan)
+
+# Rate limiting must be wired after the app exists.
+limiter = Limiter(key_func=get_remote_address)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 
 @app.get("/health")
@@ -79,7 +88,8 @@ async def upload(
 
 
 @app.post("/query", response_model=QueryResponse)
-async def query(req: QueryRequest):
+@limiter.limit("10/minute;100/day")
+async def query(request: Request, req: QueryRequest):
     started = time.perf_counter()
     pipeline = req.pipeline or settings.pipeline_version
 
@@ -88,6 +98,9 @@ async def query(req: QueryRequest):
     async with get_conn() as conn:
         tid = await _tenant_id(conn, req.tenant_slug)
 
+        # Meta questions (greetings, capabilities, corpus inventory) are answered
+        # from the database and never reach the LLM, so they cost nothing and do
+        # not consume the daily budget.
         if intent:
             answer = await answer_meta(conn, intent, tid, pipeline)
             return QueryResponse(
@@ -96,6 +109,16 @@ async def query(req: QueryRequest):
                 pipeline=pipeline,
                 latency_ms=int((time.perf_counter() - started) * 1000),
             )
+
+        # Check the daily ceiling before spending anything. The OpenAI spend cap
+        # protects the wallet; this protects availability — without it a traffic
+        # burst could exhaust the balance and take the public demo offline.
+        if await queries_today(conn) >= settings.daily_query_limit:
+            raise HTTPException(
+                429,
+                "This demo has reached its daily query limit. Please try again tomorrow.",
+            )
+
         chunks = await dense_search(
             conn,
             req.question,
@@ -106,14 +129,13 @@ async def query(req: QueryRequest):
             version=req.version,
         )
 
-    # async with get_conn() as conn:
-    #     tid = await _tenant_id(conn, req.tenant_slug)
-    #     chunks = await dense_search(
-    #         conn, req.question, tid, pipeline,
-    #         top_k=req.top_k, product=req.product, version=req.version,
-    #     )
-
+    # Connection released before the slow LLM call so it is not held from the pool
+    # for several seconds.
     answer, usage = await generate_answer(req.question, chunks)
+    latency_ms = int((time.perf_counter() - started) * 1000)
+
+    async with get_conn() as conn:
+        await record_usage(conn, tid, pipeline, settings.llm_model, usage, latency_ms)
 
     return QueryResponse(
         answer=answer,
@@ -129,5 +151,5 @@ async def query(req: QueryRequest):
             for c in chunks
         ],
         pipeline=pipeline,
-        latency_ms=int((time.perf_counter() - started) * 1000),
+        latency_ms=latency_ms,
     )

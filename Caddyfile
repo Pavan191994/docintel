@@ -3,7 +3,9 @@
 }
 
 demo.pavanchauhan.dev {
-    reverse_proxy ui:7860
+    reverse_proxy ui:7860 {
+        header_up X-Real-IP {remote_host}
+    }
 }
 
 api.pavanchauhan.dev {

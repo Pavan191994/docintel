@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     embedding_batch_size: int = 32
     openai_api_key: str = ""
     llm_model: str = "gpt-4o-mini"
+    daily_query_limit: int = 500
 
 
 settings = Settings()
