@@ -5,6 +5,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 
+from src.agents.meta import answer_meta, classify
 from src.api.schemas import Citation, QueryRequest, QueryResponse, UploadResponse
 from src.common.db import close_pool, get_conn, open_pool
 from src.common.settings import settings
@@ -65,14 +66,15 @@ async def upload(
             ON CONFLICT (tenant_id, source_path) DO UPDATE SET title = EXCLUDED.title
             RETURNING id
             """,
-            (tid, file.filename, str(dest), product, version,
-             dest.suffix.lstrip(".")),
+            (tid, file.filename, str(dest), product, version, dest.suffix.lstrip(".")),
         )
         doc_id = (await cur.fetchone())[0]
 
     return UploadResponse(
-        document_id=doc_id, title=file.filename,
-        tenant_slug=tenant_slug, status="stored",
+        document_id=doc_id,
+        title=file.filename,
+        tenant_slug=tenant_slug,
+        status="stored",
     )
 
 
@@ -81,12 +83,35 @@ async def query(req: QueryRequest):
     started = time.perf_counter()
     pipeline = req.pipeline or settings.pipeline_version
 
+    intent = classify(req.question)
+
     async with get_conn() as conn:
         tid = await _tenant_id(conn, req.tenant_slug)
+
+        if intent:
+            answer = await answer_meta(conn, intent, tid, pipeline)
+            return QueryResponse(
+                answer=answer,
+                citations=[],
+                pipeline=pipeline,
+                latency_ms=int((time.perf_counter() - started) * 1000),
+            )
         chunks = await dense_search(
-            conn, req.question, tid, pipeline,
-            top_k=req.top_k, product=req.product, version=req.version,
+            conn,
+            req.question,
+            tid,
+            pipeline,
+            top_k=req.top_k,
+            product=req.product,
+            version=req.version,
         )
+
+    # async with get_conn() as conn:
+    #     tid = await _tenant_id(conn, req.tenant_slug)
+    #     chunks = await dense_search(
+    #         conn, req.question, tid, pipeline,
+    #         top_k=req.top_k, product=req.product, version=req.version,
+    #     )
 
     answer, usage = await generate_answer(req.question, chunks)
 
