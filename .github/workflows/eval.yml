@@ -3,6 +3,7 @@ name: eval
 on:
   push: { branches: [main] }
   pull_request:
+  workflow_dispatch:        # run on demand from the Actions tab
 
 jobs:
   lint:
@@ -10,19 +11,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.11" }
+        with: { python-version: "3.12" }
       - run: pip install ruff
-      - run: ruff check src eval
+      - run: ruff check src eval scripts
 
-  evaluate:
+  golden-integrity:
+    # Cheap, no API calls, no database. Catches a corrupted or shrinking
+    # golden dataset — which would silently invalidate every score.
     runs-on: ubuntu-latest
-    # enable once the golden set exists (week 3)
-    if: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.11" }
-      - run: pip install -r requirements.txt
-      - run: python -m eval.runners.run_suite --version v1 --fail-under 0.85
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        with: { python-version: "3.12" }
+      - run: |
+          python - <<'EOF'
+          import json, sys
+          recs = [json.loads(l) for l in open('eval/golden/golden.jsonl') if l.strip()]
+          assert len(recs) >= 150, f"golden set shrank to {len(recs)}"
+          cats = {}
+          for r in recs:
+              assert r["status"] == "verified", f"unverified record: {r['question'][:50]}"
+              cats[r["category"]] = cats.get(r["category"], 0) + 1
+          print(f"{len(recs)} verified records: {cats}")
+          EOF
