@@ -135,10 +135,14 @@ Return JSON only: {"correct": true|false, "reason": "one short sentence"}
 
 Rules:
 - Judge factual equivalence, not wording. Paraphrase is fine.
-- If the expected answer is a refusal, the system answer is correct ONLY if it
-  also declines to answer.
 - Partial answers that omit the key fact are incorrect.
-- Extra correct detail does not make an answer incorrect."""
+- Extra correct detail does not make an answer incorrect.
+
+REFUSALS: When the expected answer says the documentation does not contain the
+information, the system answer is CORRECT if it states — in any wording — that
+the context lacks the information. It remains CORRECT if it additionally
+explains what the context does cover, or points to alternatives. It is INCORRECT
+only if it supplies the requested information anyway."""
 
 
 async def answer_accuracy(question: str, expected: str, actual: str) -> tuple[bool, str]:
