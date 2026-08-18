@@ -27,3 +27,4 @@ dist/
 # os / editor
 .DS_Store
 .vscode/settings.json
+scratch.py
