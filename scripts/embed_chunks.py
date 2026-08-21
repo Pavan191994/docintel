@@ -23,8 +23,12 @@ async def main() -> None:
     try:
         async with get_conn() as conn:
             cur = await conn.execute(
-                "SELECT COUNT(*) FROM chunks WHERE pipeline=%s AND embedding IS NULL",
-                (args.pipeline,),
+                """
+                SELECT id, COALESCE(embed_text, content) FROM chunks
+                WHERE pipeline=%s AND embedding IS NULL
+                ORDER BY id LIMIT %s
+                """,
+                (args.pipeline, args.batch),
             )
             total = (await cur.fetchone())[0]
             print(f"{total} chunks to embed\n")
@@ -63,11 +67,11 @@ async def main() -> None:
                 done += len(rows)
                 rate = done / (time.perf_counter() - started)
                 eta = (total - done) / rate if rate else 0
-                print(f"  {done}/{total}  {rate:.0f}/s  ETA {eta/60:.1f}m")
+                print(f"  {done}/{total}  {rate:.0f}/s  ETA {eta / 60:.1f}m")
     finally:
         await close_pool()
 
-    print(f"\nDone in {(time.perf_counter()-started)/60:.1f}m")
+    print(f"\nDone in {(time.perf_counter() - started) / 60:.1f}m")
 
 
 if __name__ == "__main__":

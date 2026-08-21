@@ -79,8 +79,10 @@ PG_HEADER_RE = re.compile(
     re.MULTILINE,
 )
 
-# PostgreSQL numbered section headings: "20.5.3. Archiving"
-PG_SECTION_RE = re.compile(r"^(\d+(?:\.\d+)*\.)\s+(.+?)$", re.MULTILINE)
+# Section headings look like "20.5.3. Archiving" — a dotted number followed by
+# a short title. Numbered list items ("5. If BC was not specified, and if...")
+# are excluded by requiring at least two number levels and a title under ~60 chars.
+PG_SECTION_RE = re.compile(r"^(\d+\.\d+(?:\.\d+)*\.)\s+(.{1,60})$", re.MULTILINE)
 
 
 def parse_frontmatter(text: str) -> tuple[dict, str]:
