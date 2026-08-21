@@ -10,11 +10,13 @@ from slowapi.util import get_remote_address
 
 from src.agents.meta import answer_meta, classify
 from src.api.schemas import Citation, QueryRequest, QueryResponse, UploadResponse
+from src.common.config import get_pipeline
 from src.common.db import close_pool, get_conn, open_pool
 from src.common.settings import settings
 from src.common.usage import queries_today, record_usage
 from src.generation.answer import generate_answer
 from src.retrieval.dense import dense_search
+from src.retrieval.hybrid import hybrid_search
 
 
 @asynccontextmanager
@@ -119,7 +121,21 @@ async def query(request: Request, req: QueryRequest):
                 "This demo has reached its daily query limit. Please try again tomorrow.",
             )
 
-        chunks = await dense_search(
+        # chunks = await dense_search(
+        #     conn,
+        #     req.question,
+        #     tid,
+        #     pipeline,
+        #     top_k=req.top_k,
+        #     product=req.product,
+        #     version=req.version,
+        # )
+
+        # Retrieval strategy comes from the pipeline config, so v0 stays
+        # dense-only as the baseline while v1 uses hybrid dense + keyword.
+        cfg = get_pipeline(pipeline)
+        search = hybrid_search if cfg.retrieval == "hybrid" else dense_search
+        chunks = await search(
             conn,
             req.question,
             tid,

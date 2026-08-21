@@ -27,6 +27,9 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from src.common.config import get_pipeline
+from src.retrieval.hybrid import hybrid_search
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from eval.runners.metrics import score_one  # noqa: E402
@@ -68,7 +71,9 @@ async def answer_one(sem: asyncio.Semaphore, golden: dict, pipeline: str) -> dic
         started = time.perf_counter()
 
         async with get_conn() as conn:
-            chunks = await dense_search(
+            cfg = get_pipeline(pipeline)
+            search = hybrid_search if cfg.retrieval == "hybrid" else dense_search
+            chunks = await search(
                 conn,
                 golden["question"],
                 tenant_id=1,
