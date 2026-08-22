@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     llm_model: str = "gpt-4o-mini"
     daily_query_limit: int = 500
+    reranker_model: str = "BAAI/bge-reranker-base"
 
 
 settings = Settings()

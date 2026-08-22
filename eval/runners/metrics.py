@@ -135,6 +135,9 @@ Return JSON only: {"correct": true|false, "reason": "one short sentence"}
 
 Rules:
 - Judge factual equivalence, not wording. Paraphrase is fine.
+- The expected answer may be a single word or value (e.g. "Fail", "text", "15s").
+  If the system answer states that value, it is CORRECT regardless of the
+  surrounding sentence or any citation markers.
 - Partial answers that omit the key fact are incorrect.
 - Extra correct detail does not make an answer incorrect.
 

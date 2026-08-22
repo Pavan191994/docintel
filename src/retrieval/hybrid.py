@@ -11,7 +11,9 @@ scale) are not comparable, and normalising tightly-clustered dense scores
 amplifies noise. RRF uses only rank position, which sidesteps both problems.
 """
 
+from src.common.config import get_pipeline
 from src.embeddings.embedder import embed_texts
+from src.retrieval.rerank import rerank
 
 RRF_K = 60  # conventional smoothing constant; larger k flattens rank influence
 
@@ -23,6 +25,7 @@ async def hybrid_search(
     pipeline: str,
     top_k: int = 5,
     candidates: int = 30,
+    # rerank_candidates: int = 20,
     product: str | None = None,
     version: str | None = None,
 ) -> list[dict]:
@@ -74,6 +77,13 @@ async def hybrid_search(
         LIMIT %s
     """
 
+    cfg = get_pipeline(pipeline)
+    # # When reranking, fetch a wider set and let the cross-encoder pick. RRF
+    # # ranks on position across two arms; the cross-encoder reads query and
+    # # passage together and scores relevance directly, which is what recovers
+    # # answers that were retrieved but ranked below the cut.
+    # fetch_k = max(rerank_candidates, top_k * 3) if cfg.use_reranker else top_k
+
     params = (
         [query_vec, tenant_id, pipeline]
         + extra
@@ -86,7 +96,7 @@ async def hybrid_search(
 
     cur = await conn.execute(sql, params)
     rows = await cur.fetchall()
-    return [
+    results = [
         {
             "chunk_id": r[0],
             "content": r[1],
@@ -98,3 +108,8 @@ async def hybrid_search(
         }
         for r in rows
     ]
+
+    if cfg.use_reranker:
+        results = rerank(question, results, top_k)
+
+    return results

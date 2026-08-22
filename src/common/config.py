@@ -18,7 +18,7 @@ class PipelineConfig:
 
 
 V0 = PipelineConfig("v0", "fixed", 500, 0, "dense", False, False, 5)
-V1 = PipelineConfig("v1", "semantic", 500, 60, "hybrid", True, True, 20)
+V1 = PipelineConfig("v1", "semantic", 500, 60, "hybrid", False, True, 20)
 
 
 def get_pipeline(version: str | None = None) -> PipelineConfig:

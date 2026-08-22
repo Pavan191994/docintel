@@ -78,7 +78,7 @@ async def answer_one(sem: asyncio.Semaphore, golden: dict, pipeline: str) -> dic
                 golden["question"],
                 tenant_id=1,
                 pipeline=pipeline,
-                top_k=5,
+                top_k=15,
                 product=golden.get("product"),
                 version=golden.get("version"),
             )
