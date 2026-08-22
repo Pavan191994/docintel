@@ -1,9 +1,11 @@
+import json
 import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import StreamingResponse
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -14,7 +16,7 @@ from src.common.config import get_pipeline
 from src.common.db import close_pool, get_conn, open_pool
 from src.common.settings import settings
 from src.common.usage import queries_today, record_usage
-from src.generation.answer import generate_answer
+from src.generation.answer import generate_answer, generate_answer_stream
 from src.retrieval.dense import dense_search
 from src.retrieval.hybrid import hybrid_search
 
@@ -33,6 +35,11 @@ app = FastAPI(title="DocIntel", version="0.1.0", lifespan=lifespan)
 limiter = Limiter(key_func=get_remote_address)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+def _sse(event: str, data: dict) -> str:
+    """Format one server-sent event."""
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
 @app.get("/health")
@@ -168,4 +175,95 @@ async def query(request: Request, req: QueryRequest):
         ],
         pipeline=pipeline,
         latency_ms=latency_ms,
+    )
+
+
+@app.post("/query/stream")
+@limiter.limit("10/minute;100/day")
+async def query_stream(request: Request, req: QueryRequest):
+    """Server-sent events version of /query.
+
+    Citations are emitted first — they are known once retrieval finishes, before
+    the LLM is called — then answer tokens as they arrive, then a final event
+    with timing. The buffered /query endpoint is unchanged; the eval suite uses
+    it and gains nothing from streaming.
+    """
+    started = time.perf_counter()
+    pipeline = req.pipeline or settings.pipeline_version
+    intent = classify(req.question)
+
+    async def event_stream():
+        async with get_conn() as conn:
+            tid = await _tenant_id(conn, req.tenant_slug)
+
+            if intent:
+                answer = await answer_meta(conn, intent, tid, pipeline)
+                yield _sse("token", {"text": answer})
+                yield _sse(
+                    "done",
+                    {
+                        "pipeline": pipeline,
+                        "latency_ms": int((time.perf_counter() - started) * 1000),
+                    },
+                )
+                return
+
+            if await queries_today(conn) >= settings.daily_query_limit:
+                yield _sse(
+                    "error",
+                    {
+                        "message": "This demo has reached its daily query limit. "
+                        "Please try again tomorrow.",
+                    },
+                )
+                return
+
+            cfg = get_pipeline(pipeline)
+            search = hybrid_search if cfg.retrieval == "hybrid" else dense_search
+            chunks = await search(
+                conn,
+                req.question,
+                tid,
+                pipeline,
+                top_k=req.top_k,
+                product=req.product,
+                version=req.version,
+            )
+
+        # Citations go out before the LLM call, so sources appear while the
+        # answer is still being generated.
+        yield _sse(
+            "citations",
+            {
+                "citations": [
+                    {
+                        "chunk_id": c["chunk_id"],
+                        "document_title": f"{c['product']} {c['version']}",
+                        "page_number": c.get("page_number"),
+                        "product": c.get("product"),
+                        "version": c.get("version"),
+                        "snippet": c["content"][:200],
+                    }
+                    for c in chunks
+                ]
+            },
+        )
+
+        usage: dict = {}
+        async for kind, payload in generate_answer_stream(req.question, chunks):
+            if kind == "token":
+                yield _sse("token", {"text": payload})
+            else:
+                usage = payload
+
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        async with get_conn() as conn:
+            await record_usage(conn, tid, pipeline, settings.llm_model, usage, latency_ms)
+
+        yield _sse("done", {"pipeline": pipeline, "latency_ms": latency_ms})
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
