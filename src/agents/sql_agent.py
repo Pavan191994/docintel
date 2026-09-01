@@ -25,6 +25,7 @@ import re
 
 from openai import AsyncOpenAI
 
+from src.common.db import get_ro_conn
 from src.common.settings import settings
 
 SQL_MODEL = "gpt-4o-mini"
@@ -201,6 +202,8 @@ async def sql_query(conn, question: str) -> tuple[str, dict, str | None]:
     if sql is None:
         return "This question cannot be answered from the feature gate data.", {}, None
 
-    columns, rows = await run_sql(conn, sql)
+    async with get_ro_conn() as conn:
+        columns, rows = await run_sql(conn, sql)
+
     answer, usage = await answer_from_sql(question, sql, format_results(columns, rows))
     return answer, usage, sql

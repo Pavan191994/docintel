@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o-mini"
     daily_query_limit: int = 500
     reranker_model: str = "BAAI/bge-reranker-base"
+    database_url_ro: str = ""
 
 
 settings = Settings()
