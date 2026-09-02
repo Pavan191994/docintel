@@ -201,9 +201,9 @@ async def generate_node(state: RouterState) -> RouterState:
 
 
 async def sql_node(state: RouterState) -> RouterState:
-    """The SQL path bypasses retrieval entirely. It runs against a read-only
-    role with SELECT on feature_gates only, so a generated query cannot reach
-    the document tables."""
+    """The SQL path bypasses retrieval entirely. sql_query opens its own
+    read-only connection, so a generated query cannot reach the document
+    tables regardless of what connection the caller has."""
     answer, usage, sql = await sql_query(state["question"])
     return {**state, "answer": answer, "usage": usage, "sql": sql, "chunks": []}
 

@@ -80,6 +80,11 @@ def ask(question, pipeline, product, version, top_k):
                     # while the answer is still being written.
                     sources = _format_sources(data["citations"])
                     yield answer, sources, "_generating..._"
+                elif event == "sql":
+                    # The sql route has no chunks — the query it ran is the
+                    # citation, so it takes the sources panel instead.
+                    sources = f"**SQL**\n\n```sql\n{data['sql']}\n```"
+                    yield answer, sources, "_generating..._"
                 elif event == "token":
                     answer += data["text"]
                     yield answer, sources, "_generating..._"
@@ -87,7 +92,12 @@ def ask(question, pipeline, product, version, top_k):
                     yield data["message"], sources, ""
                     return
                 elif event == "done":
-                    meta = f"pipeline: {data['pipeline']} · {data['latency_ms']}ms"
+                    meta = f"pipeline: {data['pipeline']}"
+                    if data.get("route"):
+                        meta += f" · route: {data['route']}"
+                    if data.get("top_k") is not None:
+                        meta += f" · top_k {data['top_k']}"
+                    meta += f" · {data['latency_ms']}ms"
                     yield answer, sources, meta
                     return
     except httpx.HTTPStatusError as exc:

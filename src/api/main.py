@@ -11,7 +11,9 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
 from src.agents.meta import answer_meta, classify
-from src.agents.router import route_and_answer
+from src.agents.router import ROUTES, route_and_answer
+from src.agents.router import classify as classify_route
+from src.agents.sql_agent import sql_query
 from src.api.schemas import Citation, QueryRequest, QueryResponse, UploadResponse
 from src.common.config import get_pipeline
 from src.common.db import close_pool, get_conn, open_pool
@@ -207,6 +209,14 @@ async def query_stream(request: Request, req: QueryRequest):
     the LLM is called — then answer tokens as they arrive, then a final event
     with timing. The buffered /query endpoint is unchanged; the eval suite uses
     it and gains nothing from streaming.
+
+    route_and_answer returns a completed state, which does not fit a stream that
+    needs tokens as they arrive — so classification happens here directly instead.
+    simple/multihop retrieve at the router's top_k and stream generation as usual.
+    sql has no chunks and no token stream (its answer comes whole from sql_query),
+    so it is handled separately: the full answer goes out as one token frame,
+    plus an sql event carrying the query itself — for a route that generates SQL,
+    showing the query is the citation.
     """
     started = time.perf_counter()
     pipeline = req.pipeline or settings.pipeline_version
@@ -238,6 +248,28 @@ async def query_stream(request: Request, req: QueryRequest):
                 )
                 return
 
+            route = await classify_route(req.question)
+            route_cfg = ROUTES[route]
+
+            if route_cfg.use_sql:
+                answer, usage, sql = await sql_query(req.question)
+                yield _sse("citations", {"citations": []})
+                if sql:
+                    yield _sse("sql", {"sql": sql})
+                yield _sse("token", {"text": answer})
+                latency_ms = int((time.perf_counter() - started) * 1000)
+                await record_usage(conn, tid, pipeline, settings.llm_model, usage, latency_ms)
+                yield _sse(
+                    "done",
+                    {
+                        "pipeline": pipeline,
+                        "latency_ms": latency_ms,
+                        "route": route,
+                        "top_k": route_cfg.top_k,
+                    },
+                )
+                return
+
             cfg = get_pipeline(pipeline)
             search = hybrid_search if cfg.retrieval == "hybrid" else dense_search
             chunks = await search(
@@ -245,7 +277,7 @@ async def query_stream(request: Request, req: QueryRequest):
                 req.question,
                 tid,
                 pipeline,
-                top_k=req.top_k,
+                top_k=route_cfg.top_k,
                 product=req.product,
                 version=req.version,
             )
@@ -280,7 +312,15 @@ async def query_stream(request: Request, req: QueryRequest):
         async with get_conn() as conn:
             await record_usage(conn, tid, pipeline, settings.llm_model, usage, latency_ms)
 
-        yield _sse("done", {"pipeline": pipeline, "latency_ms": latency_ms})
+        yield _sse(
+            "done",
+            {
+                "pipeline": pipeline,
+                "latency_ms": latency_ms,
+                "route": route,
+                "top_k": route_cfg.top_k,
+            },
+        )
 
     return StreamingResponse(
         event_stream(),
