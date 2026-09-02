@@ -22,20 +22,21 @@ it. An aggregate you cannot drill into is not evidence.
 import argparse
 import asyncio
 import json
+import re
 import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from src.common.config import get_pipeline
-from src.retrieval.hybrid import hybrid_search
+from openai import APIConnectionError, APITimeoutError, InternalServerError, RateLimitError
+from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+
+from src.agents.router import route_and_answer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from eval.runners.metrics import score_one  # noqa: E402
 from src.common.db import close_pool, get_conn, open_pool  # noqa: E402
-from src.generation.answer import generate_answer  # noqa: E402
-from src.retrieval.dense import dense_search  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 GOLDEN = ROOT / "eval" / "golden" / "golden.jsonl"
@@ -46,6 +47,23 @@ CATEGORIES = ["lookup", "table", "multihop", "unanswerable"]
 # Concurrency. Each question fires several LLM calls; too many at once and you
 # hit rate limits, too few and a 150-question run takes an hour.
 CONCURRENCY = 2
+
+# Gold source ids were labelled under v0 chunking. v1 re-chunked and reassigned
+# ids from a disjoint range, so id equality can never match across pipelines —
+# it silently reports 0.00. Compare chunk *content* instead.
+GOLD_TEXTS: dict[int, str] = {}
+OVERLAP_THRESHOLD = 0.5
+
+
+def _tokens(s: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9_.\-/]+", s.lower()))
+
+
+def _overlaps(gold: str, retrieved: str) -> bool:
+    g = _tokens(gold)
+    if not g:
+        return False
+    return len(g & _tokens(retrieved)) / len(g) >= OVERLAP_THRESHOLD
 
 
 def load_golden(category: str | None, limit: int | None) -> list[dict]:
@@ -61,29 +79,45 @@ def load_golden(category: str | None, limit: int | None) -> list[dict]:
     return records
 
 
+# A blip in network connectivity mid-run should not silently drop a question
+# from the suite — that skews accuracy by whatever the network happened to
+# lose, and differently on every run (a prior run dropped 30/131 questions,
+# all from one category, because a connection error partway through the run
+# was treated the same as an out-of-scope question). Retry transient errors
+# a few times with backoff before letting the question fail for real.
+TRANSIENT_ERRORS = (APIConnectionError, APITimeoutError, RateLimitError, InternalServerError)
+
+
+@retry(
+    retry=retry_if_exception_type(TRANSIENT_ERRORS),
+    stop=stop_after_attempt(4),
+    wait=wait_exponential(multiplier=1, min=1, max=20),
+    reraise=True,
+)
 async def answer_one(sem: asyncio.Semaphore, golden: dict, pipeline: str) -> dict:
     """Retrieve, generate, and score one question.
 
     The DB connection is acquired and released inside the semaphore so it is not
     held across the slow LLM calls — otherwise the pool would be the bottleneck.
+    Retried as a whole on transient network errors (see TRANSIENT_ERRORS above);
+    a re-attempt just redoes the same idempotent work.
     """
     async with sem:
         started = time.perf_counter()
 
-        async with get_conn() as conn:
-            cfg = get_pipeline(pipeline)
-            search = hybrid_search if cfg.retrieval == "hybrid" else dense_search
-            chunks = await search(
-                conn,
-                golden["question"],
-                tenant_id=1,
-                pipeline=pipeline,
-                top_k=15,
-                product=golden.get("product"),
-                version=golden.get("version"),
-            )
-
-        answer, usage = await generate_answer(golden["question"], chunks)
+        # Retrieval happens inside route_and_answer now (the router picks
+        # top_k per question type) — this used to call hybrid_search/
+        # generate_answer directly, before the router existed.
+        state = await route_and_answer(
+            golden["question"],
+            tenant_id=1,
+            pipeline=pipeline,
+            product=golden.get("product"),
+            version=golden.get("version"),
+        )
+        answer = state["answer"]
+        chunks = state.get("chunks", [])
+        usage = state.get("usage", {})
         latency_ms = int((time.perf_counter() - started) * 1000)
 
         scores = await score_one(
@@ -100,9 +134,15 @@ async def answer_one(sem: asyncio.Semaphore, golden: dict, pipeline: str) -> dic
         # clearest explanation for why an answer was wrong.
         expected_ids = golden.get("source_chunk_ids") or []
         retrieved_ids = [c["chunk_id"] for c in chunks]
-        source_retrieved = (
-            None if not expected_ids else any(i in retrieved_ids for i in expected_ids)
-        )
+        if not expected_ids:
+            source_retrieved = None
+        elif any(i in retrieved_ids for i in expected_ids):
+            source_retrieved = True  # same-pipeline fast path
+        else:
+            golds = [GOLD_TEXTS[i] for i in expected_ids if i in GOLD_TEXTS]
+            source_retrieved = (
+                any(_overlaps(g, c["content"]) for g in golds for c in chunks) if golds else None
+            )
 
         return {
             "question": golden["question"],
@@ -119,6 +159,7 @@ async def answer_one(sem: asyncio.Semaphore, golden: dict, pipeline: str) -> dic
             "prompt_tokens": usage.get("prompt_tokens", 0),
             "completion_tokens": usage.get("completion_tokens", 0),
             **scores,
+            "route": state.get("route"),
         }
 
 
@@ -206,6 +247,21 @@ def print_report(results: list[dict], pipeline: str, elapsed: float) -> dict:
     return summary
 
 
+async def load_gold_texts(golden: list[dict]) -> None:
+    """Gold source ids were labelled under v0 chunking. v1 re-chunked and
+    reassigned ids from a disjoint range, so id equality never matches across
+    pipelines — src_hit silently reported 0.00. Preload the texts so retrieval
+    can be scored by content instead."""
+    ids = sorted({i for g in golden for i in (g.get("source_chunk_ids") or [])})
+    if not ids:
+        return
+    async with get_conn() as conn:
+        cur = await conn.execute("SELECT id, content FROM chunks WHERE id = ANY(%s)", (ids,))
+        rows = await cur.fetchall()
+    GOLD_TEXTS.update({r[0]: r[1] for r in rows})
+    print(f"loaded {len(GOLD_TEXTS)}/{len(ids)} gold chunk texts")
+
+
 async def run(
     pipeline: str, category: str | None, limit: int | None
 ) -> tuple[list[dict], dict, float]:
@@ -216,14 +272,18 @@ async def run(
     sem = asyncio.Semaphore(CONCURRENCY)
     await open_pool()
     try:
+        await load_gold_texts(golden)
         results = await asyncio.gather(
             *(answer_one(sem, g, pipeline) for g in golden),
             return_exceptions=True,
         )
-        failed = [r for r in results if isinstance(r, Exception)]
+        failed = [(g, r) for g, r in zip(golden, results, strict=True) if isinstance(r, Exception)]
         results = [r for r in results if not isinstance(r, Exception)]
         if failed:
-            print(f"warning: {len(failed)} questions errored and were skipped")
+            print(f"warning: {len(failed)} questions errored after retries and were skipped")
+            for g, exc in failed:
+                print(f"  [{g['category']}] {g['question'][:70]}")
+                print(f"      {type(exc).__name__}: {exc}")
 
     finally:
         await close_pool()

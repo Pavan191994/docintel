@@ -45,9 +45,13 @@ SCHEMA = """CREATE TABLE feature_gates (
     name          TEXT,      -- e.g. 'APIListChunking', case-sensitive
     stage         TEXT,      -- one of: alpha, beta, stable, deprecated
     default_value BOOLEAN,   -- null where the docs give no default
-    from_version  TEXT,      -- Kubernetes version the stage began, e.g. '1.20'
+    from_version  TEXT,      -- version where THIS stage began, e.g. '1.20'.
+                             -- Use for "reached/became/promoted to <stage> in X".
     to_version    TEXT,      -- version the stage ended; NULL means still current
-    doc_version   TEXT       -- which corpus this row came from: '1.24' or '1.31'
+    doc_version   TEXT       -- which corpus snapshot the row was extracted from
+                             -- ('1.24' or '1.31'). Provenance only — NOT when
+                             -- anything happened. Never use it to answer
+                             -- "when did X change".
 );
 
 One row per gate per stage. A gate that went alpha -> beta -> stable has three
@@ -72,7 +76,10 @@ Rules:
   return all rows with stage and version columns rather than picking one.
 - Never use LIMIT 1 to resolve ambiguity.
 - When joining the table to itself, select columns from both sides so the
-  answer can show evidence for each condition."""
+  answer can show evidence for each condition.
+- "reached/became/was promoted to <stage> in version X" filters from_version = X.
+"is <stage> in X" or "as of X" filters doc_version = X. These give very
+different counts — pick deliberately."""
 
 # Anything that is not a plain read. Checked as whole words so a column named
 # 'update_count' would not trip the UPDATE check.
@@ -187,7 +194,7 @@ async def answer_from_sql(question: str, sql: str, results: str) -> tuple[str, d
     return resp.choices[0].message.content, usage
 
 
-async def sql_query(conn, question: str) -> tuple[str, dict, str | None]:
+async def sql_query(question: str) -> tuple[str, dict, str | None]:
     """Full path: question -> SQL -> results -> answer.
 
     Returns (answer, usage, sql). The SQL is returned so the UI can show what

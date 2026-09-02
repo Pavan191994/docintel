@@ -255,7 +255,16 @@ async def score_one(
 
     results = await asyncio.gather(*tasks)
 
+    # (correct, reason), (faith, unsupported) = results[0], results[1]
+    # precision = results[2] if not is_unanswerable else None
     (correct, reason), (faith, unsupported) = results[0], results[1]
+    # Faithfulness is undefined for unanswerable questions: the correct answer is
+    # a refusal, which makes no claims to ground. The judge is instructed to
+    # return zero claims here but does not reliably comply — it decomposes the
+    # refusal itself into claims and marks them unsupported — so null it here
+    # rather than trusting the prompt. refusal_correct already scores this case.
+    if is_unanswerable:
+        faith, unsupported = None, []
     precision = results[2] if not is_unanswerable else None
     recall_pair = results[3] if not is_unanswerable else (None, [])
     recall, missing = recall_pair

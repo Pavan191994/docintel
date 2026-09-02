@@ -11,6 +11,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
 from src.agents.meta import answer_meta, classify
+from src.agents.router import route_and_answer
 from src.api.schemas import Citation, QueryRequest, QueryResponse, UploadResponse
 from src.common.config import get_pipeline
 from src.common.db import close_pool, get_conn, open_pool
@@ -157,6 +158,23 @@ async def query(request: Request, req: QueryRequest):
     answer, usage = await generate_answer(req.question, chunks)
     latency_ms = int((time.perf_counter() - started) * 1000)
 
+    # The router classifies the question and retrieves the way that question
+    # needs — top_k 5 for single-fact lookups, 15 for multi-hop, or the SQL
+    # path for feature-gate aggregates. A single global top_k either starves
+    # multi-hop or makes every simple question pay 4,500 prompt tokens.
+    state = await route_and_answer(
+        req.question,
+        tenant_id=tid,
+        pipeline=pipeline,
+        product=req.product,
+        version=req.version,
+    )
+
+    answer = state["answer"]
+    chunks = state.get("chunks", [])
+    usage = state.get("usage", {})
+    latency_ms = int((time.perf_counter() - started) * 1000)
+
     async with get_conn() as conn:
         await record_usage(conn, tid, pipeline, settings.llm_model, usage, latency_ms)
 
@@ -175,6 +193,8 @@ async def query(request: Request, req: QueryRequest):
         ],
         pipeline=pipeline,
         latency_ms=latency_ms,
+        route=state.get("route"),
+        sql=state.get("sql"),
     )
 
 
