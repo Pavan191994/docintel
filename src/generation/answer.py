@@ -11,6 +11,7 @@ perceived latency is the thing that matters.
 """
 
 import asyncio
+import re
 from collections.abc import AsyncIterator
 
 from openai import AsyncOpenAI, RateLimitError
@@ -33,18 +34,46 @@ Rules:
 - Use only information in the context. Never use outside knowledge.
 - If the context does not contain the answer, say so plainly.
 - Cite the chunk id for each claim, like [chunk 4821].
-- Be concise."""
+- Be concise.
+- If the question asks about more than one thing, answer every part. Compound
+  questions ("X and Y", "A, and what are the options for B") require a complete
+  answer to each part, not a thorough answer to the first and a brief mention
+  of the second."""
 
 
 def _format_context(chunks: list[dict]) -> str:
-    """Chunk ids are included so the model can cite them and we can verify."""
+    """Chunk ids are included so the model can cite them and we can verify.
+
+    The section path disambiguates near-identical chunks. Kubernetes API pages
+    describe get/create/replace/patch in nearly identical prose, so without the
+    path the model cannot tell which operation a chunk documents — it answered a
+    "create a LimitRange" question with the replace endpoint. hybrid_search
+    already returns section_path under the "section" key; it was simply never
+    shown to the model.
+    """
     parts = []
     for c in chunks:
         header = f"[chunk {c['chunk_id']}] {c['product']} {c['version']}"
         if c.get("page_number"):
             header += f", page {c['page_number']}"
+        if c.get("section"):
+            header += f"\nSection: {_clean_path(c['section'])}"
         parts.append(f"{header}\n{c['content']}")
     return "\n\n---\n\n".join(parts)
+
+
+def _clean_path(p: str) -> str:
+    """Trim section paths before they go into the prompt.
+
+    Full paths carry markdown anchor artifacts and a redundant prefix — e.g.
+    "LimitRange > Operations {#Operations} > `create` create a LimitRange >
+    Parameters". The discriminating part is the tail. With 15 chunks per prompt
+    the full paths cost enough tokens to crowd out content, which showed up as
+    more omissions on compound questions.
+    """
+    p = re.sub(r"\s*\{#[^}]*\}", "", p)
+    parts = [s.strip() for s in p.split(">") if s.strip()]
+    return " > ".join(parts[-2:]) if len(parts) > 2 else " > ".join(parts)
 
 
 def _messages(question: str, chunks: list[dict]) -> list[dict]:

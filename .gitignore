@@ -28,3 +28,4 @@ dist/
 .DS_Store
 .vscode/settings.json
 scratch.py
+scratch_*.py
