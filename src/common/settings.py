@@ -15,6 +15,12 @@ class Settings(BaseSettings):
     daily_query_limit: int = 500
     reranker_model: str = "BAAI/bge-reranker-base"
     database_url_ro: str = ""
+    redis_url: str = "redis://localhost:6379"
+    cache_enabled: bool = True
+    cache_threshold: float = 0.93
+    cache_ttl_seconds: int = 86400
+    cache_ttl_sql_seconds: int = 3600
+    cache_version: str = "v1"
 
 
 settings = Settings()

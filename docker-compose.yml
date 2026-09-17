@@ -13,9 +13,13 @@ services:
       retries: 5
 
   redis:
-    image: redis:7-alpine
+    image: redis/redis-stack-server:7.2.0-v11
     ports: ["6379:6379"]
     volumes: ["redisdata:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      retries: 5
 
   api:
     build: { context: ., dockerfile: docker/Dockerfile.api }
@@ -23,6 +27,7 @@ services:
     ports: ["8000:8000"]
     depends_on:
       postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
     volumes: ["./src:/app/src", "./data:/app/data"]
 
 volumes:

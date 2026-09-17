@@ -15,10 +15,13 @@ from src.agents.router import ROUTES, route_and_answer
 from src.agents.router import classify as classify_route
 from src.agents.sql_agent import sql_query
 from src.api.schemas import Citation, QueryRequest, QueryResponse, UploadResponse
+from src.common import cache
+from src.common.cache import ensure_index
 from src.common.config import get_pipeline
 from src.common.db import close_pool, get_conn, open_pool
 from src.common.settings import settings
 from src.common.usage import queries_today, record_usage
+from src.embeddings.embedder import embed_texts
 from src.generation.answer import generate_answer, generate_answer_stream
 from src.retrieval.dense import dense_search
 from src.retrieval.hybrid import hybrid_search
@@ -27,6 +30,7 @@ from src.retrieval.hybrid import hybrid_search
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await open_pool()
+    await ensure_index()
     Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
     yield
     await close_pool()
@@ -178,7 +182,15 @@ async def query(request: Request, req: QueryRequest):
     latency_ms = int((time.perf_counter() - started) * 1000)
 
     async with get_conn() as conn:
-        await record_usage(conn, tid, pipeline, settings.llm_model, usage, latency_ms)
+        await record_usage(
+            conn,
+            tid,
+            pipeline,
+            settings.llm_model,
+            usage,
+            latency_ms,
+            cached=state.get("cached", False),
+        )
 
     return QueryResponse(
         answer=answer,
@@ -197,6 +209,8 @@ async def query(request: Request, req: QueryRequest):
         latency_ms=latency_ms,
         route=state.get("route"),
         sql=state.get("sql"),
+        cached=state.get("cached", False),
+        cache_similarity=state.get("cache_similarity"),
     )
 
 
@@ -211,12 +225,15 @@ async def query_stream(request: Request, req: QueryRequest):
     it and gains nothing from streaming.
 
     route_and_answer returns a completed state, which does not fit a stream that
-    needs tokens as they arrive — so classification happens here directly instead.
-    simple/multihop retrieve at the router's top_k and stream generation as usual.
-    sql has no chunks and no token stream (its answer comes whole from sql_query),
-    so it is handled separately: the full answer goes out as one token frame,
-    plus an sql event carrying the query itself — for a route that generates SQL,
-    showing the query is the citation.
+    needs tokens as they arrive — so the semantic cache check, classification,
+    and generation all happen here directly instead of via the router graph.
+    A cache hit short-circuits before classification, same placement and reason
+    as route_and_answer's (see its docstring). simple/multihop retrieve at the
+    router's top_k and stream generation as usual. sql has no chunks and no
+    token stream (its answer comes whole from sql_query), so it is handled
+    separately: the full answer goes out as one token frame, plus an sql event
+    carrying the query itself — for a route that generates SQL, showing the
+    query is the citation.
     """
     started = time.perf_counter()
     pipeline = req.pipeline or settings.pipeline_version
@@ -248,6 +265,53 @@ async def query_stream(request: Request, req: QueryRequest):
                 )
                 return
 
+            # Semantic cache in front of classification, mirroring
+            # route_and_answer — a hit skips classification, retrieval and
+            # generation entirely. Computed here rather than reused from
+            # route_and_answer because this path streams tokens as they
+            # arrive, which a completed RouterState cannot do.
+            embedding = embed_texts([req.question])[0]
+            hit = await cache.lookup(req.question, embedding, pipeline, req.product, req.version)
+            if hit:
+                citations = [
+                    {
+                        "chunk_id": c["chunk_id"],
+                        "document_title": f"{c['product']} {c['version']}",
+                        "page_number": c.get("page_number"),
+                        "product": c.get("product"),
+                        "version": c.get("version"),
+                        "snippet": c["content"][:200],
+                    }
+                    for c in (hit.get("chunks") or [])
+                ]
+                yield _sse("citations", {"citations": citations})
+                if hit.get("sql"):
+                    yield _sse("sql", {"sql": hit["sql"]})
+                yield _sse("token", {"text": hit["answer"]})
+                latency_ms = int((time.perf_counter() - started) * 1000)
+                # Zeroed deliberately — replaying the original usage would
+                # bill the dashboard for tokens this request never spent.
+                await record_usage(
+                    conn,
+                    tid,
+                    pipeline,
+                    settings.llm_model,
+                    {"prompt_tokens": 0, "completion_tokens": 0},
+                    latency_ms,
+                    cached=True,
+                )
+                yield _sse(
+                    "done",
+                    {
+                        "pipeline": pipeline,
+                        "latency_ms": latency_ms,
+                        "route": hit.get("route"),
+                        "cached": True,
+                        "cache_similarity": hit.get("cache_similarity"),
+                    },
+                )
+                return
+
             route = await classify_route(req.question)
             route_cfg = ROUTES[route]
 
@@ -258,7 +322,25 @@ async def query_stream(request: Request, req: QueryRequest):
                     yield _sse("sql", {"sql": sql})
                 yield _sse("token", {"text": answer})
                 latency_ms = int((time.perf_counter() - started) * 1000)
-                await record_usage(conn, tid, pipeline, settings.llm_model, usage, latency_ms)
+                await record_usage(
+                    conn,
+                    tid,
+                    pipeline,
+                    settings.llm_model,
+                    usage,
+                    latency_ms,
+                    cached=False,
+                )
+                if cache.cacheable(answer, route, sql):
+                    await cache.store(
+                        req.question,
+                        embedding,
+                        pipeline,
+                        req.product,
+                        req.version,
+                        payload={"answer": answer, "chunks": [], "route": route, "sql": sql},
+                        route=route,
+                    )
                 yield _sse(
                     "done",
                     {
@@ -266,6 +348,8 @@ async def query_stream(request: Request, req: QueryRequest):
                         "latency_ms": latency_ms,
                         "route": route,
                         "top_k": route_cfg.top_k,
+                        "cached": False,
+                        "cache_similarity": None,
                     },
                 )
                 return
@@ -302,15 +386,37 @@ async def query_stream(request: Request, req: QueryRequest):
         )
 
         usage: dict = {}
+        answer_parts: list[str] = []
         async for kind, payload in generate_answer_stream(req.question, chunks):
             if kind == "token":
+                answer_parts.append(payload)
                 yield _sse("token", {"text": payload})
             else:
                 usage = payload
 
+        answer = "".join(answer_parts)
         latency_ms = int((time.perf_counter() - started) * 1000)
         async with get_conn() as conn:
-            await record_usage(conn, tid, pipeline, settings.llm_model, usage, latency_ms)
+            await record_usage(
+                conn,
+                tid,
+                pipeline,
+                settings.llm_model,
+                usage,
+                latency_ms,
+                cached=False,
+            )
+
+        if cache.cacheable(answer, route, None):
+            await cache.store(
+                req.question,
+                embedding,
+                pipeline,
+                req.product,
+                req.version,
+                payload={"answer": answer, "chunks": chunks, "route": route, "sql": None},
+                route=route,
+            )
 
         yield _sse(
             "done",
@@ -319,6 +425,8 @@ async def query_stream(request: Request, req: QueryRequest):
                 "latency_ms": latency_ms,
                 "route": route,
                 "top_k": route_cfg.top_k,
+                "cached": False,
+                "cache_similarity": None,
             },
         )
 

@@ -93,10 +93,19 @@ def ask(question, pipeline, product, version, top_k):
                     return
                 elif event == "done":
                     meta = f"pipeline: {data['pipeline']}"
-                    if data.get("route"):
-                        meta += f" · route: {data['route']}"
-                    if data.get("top_k") is not None:
-                        meta += f" · top_k {data['top_k']}"
+                    if data.get("cached"):
+                        # A cache hit skipped routing and retrieval entirely —
+                        # showing "route: simple · top_k 5" would describe work
+                        # that never happened. Same move as surfacing the route
+                        # itself: a cache nobody sees isn't a demo feature.
+                        meta += " · cached"
+                        if data.get("cache_similarity") is not None:
+                            meta += f" ({data['cache_similarity']:.3f} sim)"
+                    else:
+                        if data.get("route"):
+                            meta += f" · route: {data['route']}"
+                        if data.get("top_k") is not None:
+                            meta += f" · top_k {data['top_k']}"
                     meta += f" · {data['latency_ms']}ms"
                     yield answer, sources, meta
                     return

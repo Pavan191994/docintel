@@ -26,6 +26,8 @@ class QueryResponse(BaseModel):
     latency_ms: int
     route: str | None = None
     sql: str | None = None
+    cached: bool = False
+    cache_similarity: float | None = None
 
 
 class UploadResponse(BaseModel):

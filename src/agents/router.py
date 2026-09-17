@@ -32,8 +32,10 @@ from langgraph.graph import END, START, StateGraph
 from openai import AsyncOpenAI
 
 from src.agents.sql_agent import sql_query
+from src.common import cache
 from src.common.db import get_conn
 from src.common.settings import settings
+from src.embeddings.embedder import embed_texts
 from src.generation.answer import generate_answer
 from src.retrieval.hybrid import hybrid_search
 
@@ -174,6 +176,8 @@ class RouterState(TypedDict, total=False):
     answer: str
     usage: dict
     sql: str | None
+    cached: bool
+    cache_similarity: float
 
 
 async def classify_node(state: RouterState) -> RouterState:
@@ -247,7 +251,38 @@ async def route_and_answer(
     product: str | None = None,
     version: str | None = None,
 ) -> RouterState:
-    return await get_graph().ainvoke(
+    """Semantic cache in front of the graph.
+
+    The check sits here rather than as a graph node so a hit skips
+    classification as well as retrieval and generation — the whole point is
+    ~5ms instead of ~4.7s, and a node would still pay for classification.
+
+    This embeds the question a second time on a miss: the retrievers embed
+    internally. bge-small on CPU is a few milliseconds, which is not worth
+    restructuring the retrieval signatures to avoid.
+    """
+    embedding = embed_texts([question])[0]
+
+    hit = await cache.lookup(question, embedding, pipeline, product, version)
+    if hit:
+        return {
+            "question": question,
+            "pipeline": pipeline,
+            "tenant_id": tenant_id,
+            "product": product,
+            "version": version,
+            "route": hit.get("route"),
+            "answer": hit["answer"],
+            "chunks": hit.get("chunks") or [],
+            "sql": hit.get("sql"),
+            # Zeroed deliberately. Replaying the original usage would bill the
+            # dashboard for tokens this request never spent.
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0},
+            "cached": True,
+            "cache_similarity": hit.get("cache_similarity"),
+        }
+
+    state = await get_graph().ainvoke(
         {
             "question": question,
             "pipeline": pipeline,
@@ -256,3 +291,21 @@ async def route_and_answer(
             "version": version,
         }
     )
+
+    if cache.cacheable(state.get("answer"), state.get("route"), state.get("sql")):
+        await cache.store(
+            question,
+            embedding,
+            pipeline,
+            product,
+            version,
+            payload={
+                "answer": state["answer"],
+                "chunks": state.get("chunks") or [],
+                "route": state.get("route"),
+                "sql": state.get("sql"),
+            },
+            route=state.get("route"),
+        )
+
+    return {**state, "cached": False}

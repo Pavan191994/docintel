@@ -100,6 +100,7 @@ python-dotenv==1.2.2
 python-multipart==0.0.32
 pytz==2026.3.post1
 PyYAML==6.0.3
+redis>=5.0
 regex==2026.7.19
 requests==2.34.2
 requests-toolbelt==1.0.0
