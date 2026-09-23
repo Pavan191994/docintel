@@ -20,7 +20,8 @@ from src.common.cache import ensure_index
 from src.common.config import get_pipeline
 from src.common.db import close_pool, get_conn, open_pool
 from src.common.settings import settings
-from src.common.usage import queries_today, record_usage
+from src.common.usage import add_usage, queries_today, record_usage
+from src.common.usage import stats as usage_stats
 from src.embeddings.embedder import embed_texts
 from src.generation.answer import generate_answer, generate_answer_stream
 from src.retrieval.dense import dense_search
@@ -190,6 +191,7 @@ async def query(request: Request, req: QueryRequest):
             usage,
             latency_ms,
             cached=state.get("cached", False),
+            route=state.get("route"),
         )
 
     return QueryResponse(
@@ -299,6 +301,7 @@ async def query_stream(request: Request, req: QueryRequest):
                     {"prompt_tokens": 0, "completion_tokens": 0},
                     latency_ms,
                     cached=True,
+                    route=hit.get("route"),
                 )
                 yield _sse(
                     "done",
@@ -312,7 +315,7 @@ async def query_stream(request: Request, req: QueryRequest):
                 )
                 return
 
-            route = await classify_route(req.question)
+            route, classify_usage = await classify_route(req.question)
             route_cfg = ROUTES[route]
 
             if route_cfg.use_sql:
@@ -327,9 +330,10 @@ async def query_stream(request: Request, req: QueryRequest):
                     tid,
                     pipeline,
                     settings.llm_model,
-                    usage,
+                    add_usage(classify_usage, usage),
                     latency_ms,
                     cached=False,
+                    route=route,
                 )
                 if cache.cacheable(answer, route, sql):
                     await cache.store(
@@ -402,9 +406,10 @@ async def query_stream(request: Request, req: QueryRequest):
                 tid,
                 pipeline,
                 settings.llm_model,
-                usage,
+                add_usage(classify_usage, usage),
                 latency_ms,
                 cached=False,
+                route=route,
             )
 
         if cache.cacheable(answer, route, None):
@@ -435,3 +440,9 @@ async def query_stream(request: Request, req: QueryRequest):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@app.get("/stats")
+async def stats_endpoint(days: int = 7):
+    async with get_conn() as conn:
+        return await usage_stats(conn, days=days)

@@ -126,10 +126,11 @@ async def lookup(
     try:
         res = await get_client().ft(INDEX_NAME).search(q, {"vec": _vec(embedding)})
     except Exception as exc:
-        # A cache failure must never break a query — but silent is not the
-        # same as safe, so it's worth knowing when Redis is unreachable or the
-        # index is missing.
-        log.warning("cache lookup failed: %s", exc)
+        if "no such index" in str(exc).lower():
+            log.warning("cache index missing, recreating")
+            await ensure_index()
+        else:
+            log.warning("cache lookup failed: %s", exc)
         return None
 
     if not res.docs:

@@ -35,6 +35,7 @@ from src.agents.sql_agent import sql_query
 from src.common import cache
 from src.common.db import get_conn
 from src.common.settings import settings
+from src.common.usage import add_usage
 from src.embeddings.embedder import embed_texts
 from src.generation.answer import generate_answer
 from src.retrieval.hybrid import hybrid_search
@@ -147,6 +148,10 @@ async def llm_route(question: str) -> Route:
             {"role": "user", "content": question},
         ],
     )
+    usage = {
+        "prompt_tokens": resp.usage.prompt_tokens,
+        "completion_tokens": resp.usage.completion_tokens,
+    }
     raw = resp.choices[0].message.content.strip()
     raw = raw.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
     try:
@@ -155,11 +160,15 @@ async def llm_route(question: str) -> Route:
         route = None
     # Unknown or malformed output falls back to simple rather than failing —
     # a misrouted answer beats no answer.
-    return route if route in ROUTES else "simple"
+    return (route if route in ROUTES else "simple"), usage
 
 
-async def classify(question: str) -> Route:
-    return keyword_route(question) or await llm_route(question)
+async def classify(question: str) -> tuple[Route, dict]:
+    """Keyword routing is free, so it reports zero usage."""
+    route = keyword_route(question)
+    if route:
+        return route, {}
+    return await llm_route(question)
 
 
 # --- graph ------------------------------------------------------------------
@@ -181,7 +190,8 @@ class RouterState(TypedDict, total=False):
 
 
 async def classify_node(state: RouterState) -> RouterState:
-    return {**state, "route": await classify(state["question"])}
+    route, usage = await classify(state["question"])
+    return {**state, "route": route, "usage": usage}
 
 
 async def retrieve_node(state: RouterState) -> RouterState:
@@ -201,15 +211,18 @@ async def retrieve_node(state: RouterState) -> RouterState:
 
 async def generate_node(state: RouterState) -> RouterState:
     answer, usage = await generate_answer(state["question"], state["chunks"])
-    return {**state, "answer": answer, "usage": usage}
+    return {**state, "answer": answer, "usage": add_usage(state.get("usage"), usage)}
 
 
 async def sql_node(state: RouterState) -> RouterState:
-    """The SQL path bypasses retrieval entirely. sql_query opens its own
-    read-only connection, so a generated query cannot reach the document
-    tables regardless of what connection the caller has."""
     answer, usage, sql = await sql_query(state["question"])
-    return {**state, "answer": answer, "usage": usage, "sql": sql, "chunks": []}
+    return {
+        **state,
+        "answer": answer,
+        "usage": add_usage(state.get("usage"), usage),
+        "sql": sql,
+        "chunks": [],
+    }
 
 
 def route_edge(state: RouterState) -> str:

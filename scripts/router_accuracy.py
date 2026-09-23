@@ -43,7 +43,7 @@ CONCURRENCY = 4
 
 async def classify_one(sem, record: dict) -> dict:
     async with sem:
-        route = await classify(record["question"])
+        route, _ = await classify(record["question"])
         return {
             "question": record["question"],
             "expected": CATEGORY_TO_ROUTE[record["category"]],

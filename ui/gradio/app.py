@@ -115,21 +115,87 @@ def ask(question, pipeline, product, version, top_k):
         yield f"Could not reach the API: {exc}", "", ""
 
 
+def fetch_stats(days):
+    try:
+        r = httpx.get(f"{API}/stats", params={"days": int(days)}, timeout=30)
+        r.raise_for_status()
+        d = r.json()
+    except Exception as exc:
+        return f"Could not load stats: {exc}"
+
+    lat = d.get("latency", {})
+    lines = [
+        f"### Last {d['window_days']} days",
+        "",
+        f"**Queries** {d['queries']}  ·  **Cache hit rate** {d['cache_hit_rate']:.0%}",
+        "",
+        f"**Cost per query** ₹{d['cost_per_query_inr']:.4f}  "
+        f"(₹{d['cost_per_uncached_query_inr']:.4f} uncached)",
+        "",
+        f"**Total** ₹{d['total_cost_inr']:.2f} / ${d['total_cost_usd']:.4f}  ·  "
+        f"{d['prompt_tokens']:,} in / {d['completion_tokens']:,} out",
+    ]
+
+    if lat:
+        lines += ["", "**Latency**", "", "| | n | p50 | p95 |", "|---|---|---|---|"]
+        for k in ("cached", "uncached"):
+            v = lat.get(k)
+            if v:
+                lines.append(f"| {k} | {v['n']} | {v['p50_ms']}ms | {v['p95_ms']}ms |")
+
+    if d.get("by_route"):
+        lines += [
+            "",
+            "**By route**",
+            "",
+            "| route | queries | tokens | ₹/query |",
+            "|---|---|---|---|",
+        ]
+        for route, v in sorted(d["by_route"].items(), key=lambda x: -x[1]["queries"]):
+            lines.append(
+                f"| {route} | {v['queries']} | {v['tokens']:,} | ₹{v['cost_per_query_inr']:.4f} |"
+            )
+
+    if d.get("by_model"):
+        lines += [
+            "",
+            "**By model**",
+            "",
+            "| model | queries | tokens | ₹ total |",
+            "|---|---|---|---|",
+        ]
+        for model, v in sorted(d["by_model"].items(), key=lambda x: -x[1]["queries"]):
+            lines.append(f"| {model} | {v['queries']} | {v['tokens']:,} | ₹{v['cost_inr']:.4f} |")
+
+    return "\n".join(lines)
+
+
 with gr.Blocks(title="DocIntel") as demo:
     gr.Markdown("## DocIntel — PostgreSQL & Kubernetes docs")
-    q = gr.Textbox(label="Question", lines=2)
-    with gr.Row():
-        pipeline = gr.Radio(["v0", "v1"], value="v1", label="Pipeline")
-        product = gr.Dropdown(["any", "postgresql", "kubernetes"], value="any", label="Product")
-        version = gr.Dropdown(["any", "13", "16", "1.24", "1.31"], value="any", label="Version")
-        top_k = gr.Slider(1, 20, value=15, step=1, label="Top K")
-    btn = gr.Button("Ask", variant="primary")
-    answer = gr.Markdown(label="Answer")
-    meta = gr.Markdown()
-    sources = gr.Markdown(label="Retrieved chunks")
 
-    btn.click(ask, [q, pipeline, product, version, top_k], [answer, sources, meta])
-    q.submit(ask, [q, pipeline, product, version, top_k], [answer, sources, meta])
+    with gr.Tab("Ask"):
+        q = gr.Textbox(label="Question", lines=2)
+        with gr.Row():
+            pipeline = gr.Radio(["v0", "v1"], value="v1", label="Pipeline")
+            product = gr.Dropdown(["any", "postgresql", "kubernetes"], value="any", label="Product")
+            version = gr.Dropdown(["any", "13", "16", "1.24", "1.31"], value="any", label="Version")
+            top_k = gr.Slider(1, 20, value=15, step=1, label="Top K")
+        btn = gr.Button("Ask", variant="primary")
+        answer = gr.Markdown(label="Answer")
+        meta = gr.Markdown()
+        sources = gr.Markdown(label="Retrieved chunks")
+
+        btn.click(ask, [q, pipeline, product, version, top_k], [answer, sources, meta])
+        q.submit(ask, [q, pipeline, product, version, top_k], [answer, sources, meta])
+
+    with gr.Tab("Stats"):
+        gr.Markdown("Token cost and cache performance, computed from the usage log.")
+        days = gr.Radio([1, 7, 30], value=7, label="Window (days)")
+        refresh = gr.Button("Refresh")
+        out = gr.Markdown()
+        refresh.click(fetch_stats, [days], [out])
+        days.change(fetch_stats, [days], [out])
+        demo.load(fetch_stats, [days], [out])
 
 if __name__ == "__main__":
     demo.launch(server_name="0.0.0.0", server_port=7860)

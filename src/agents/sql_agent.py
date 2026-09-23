@@ -27,6 +27,7 @@ from openai import AsyncOpenAI
 
 from src.common.db import get_ro_conn
 from src.common.settings import settings
+from src.common.usage import add_usage
 
 SQL_MODEL = "gpt-4o-mini"
 MAX_ROWS = 50
@@ -135,14 +136,18 @@ async def generate_sql(question: str) -> str | None:
             {"role": "user", "content": question},
         ],
     )
+    usage = {
+        "prompt_tokens": resp.usage.prompt_tokens,
+        "completion_tokens": resp.usage.completion_tokens,
+    }
 
     raw = resp.choices[0].message.content.strip()
     raw = raw.removeprefix("```sql").removeprefix("```").removesuffix("```").strip()
 
     if raw.upper().startswith("CANNOT_ANSWER"):
-        return None
+        return None, usage
 
-    return validate_sql(raw)
+    return validate_sql(raw), usage
 
 
 async def run_sql(conn, sql: str) -> tuple[list[str], list[tuple]]:
@@ -195,22 +200,16 @@ async def answer_from_sql(question: str, sql: str, results: str) -> tuple[str, d
 
 
 async def sql_query(question: str) -> tuple[str, dict, str | None]:
-    """Full path: question -> SQL -> results -> answer.
-
-    Returns (answer, usage, sql). The SQL is returned so the UI can show what
-    ran — for a route that generates queries against a database, showing the
-    query is the citation.
-    """
     try:
-        sql = await generate_sql(question)
+        sql, gen_usage = await generate_sql(question)
     except UnsafeQuery as exc:
         return (f"Could not answer this from the structured data ({exc}).", {}, None)
 
     if sql is None:
-        return "This question cannot be answered from the feature gate data.", {}, None
+        return "This question cannot be answered from the feature gate data.", gen_usage, None
 
     async with get_ro_conn() as conn:
         columns, rows = await run_sql(conn, sql)
 
-    answer, usage = await answer_from_sql(question, sql, format_results(columns, rows))
-    return answer, usage, sql
+    answer, ans_usage = await answer_from_sql(question, sql, format_results(columns, rows))
+    return answer, add_usage(gen_usage, ans_usage), sql
