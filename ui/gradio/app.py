@@ -15,6 +15,11 @@ import gradio as gr
 import httpx
 
 API = os.getenv("API_URL", "http://localhost:8000")
+# API is used server-side (httpx calls from this process, e.g. inside the ui
+# container it's http://api:8000). The eval iframe renders in the visitor's
+# own browser, which cannot resolve that hostname — it needs whatever the API
+# is actually reachable at from outside the compose network.
+PUBLIC_API = os.getenv("PUBLIC_API_URL", "http://localhost:8000")
 
 
 def _parse_sse(lines):
@@ -196,6 +201,12 @@ with gr.Blocks(title="DocIntel") as demo:
         refresh.click(fetch_stats, [days], [out])
         days.change(fetch_stats, [days], [out])
         demo.load(fetch_stats, [days], [out])
+
+    with gr.Tab("Eval report"):
+        gr.HTML(
+            f'<iframe src="{PUBLIC_API}/eval" style="width:100%;height:85vh;'
+            'border:none;border-radius:10px;background:#0b0b0c"></iframe>'
+        )
 
 if __name__ == "__main__":
     demo.launch(server_name="0.0.0.0", server_port=7860)

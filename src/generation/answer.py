@@ -24,7 +24,10 @@ _client: AsyncOpenAI | None = None
 def get_client() -> AsyncOpenAI:
     global _client
     if _client is None:
-        _client = AsyncOpenAI(api_key=settings.openai_api_key)
+        _client = AsyncOpenAI(
+            api_key=settings.llm_api_key or settings.openai_api_key,
+            base_url=settings.llm_base_url,
+        )
     return _client
 
 

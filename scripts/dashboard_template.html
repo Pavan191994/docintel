@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DocIntel — Evaluation Report</title>
+<style>
+  :root {
+    --bg:#0b0b0c; --panel:#161618; --panel2:#1d1d20; --rule:#2a2a2e;
+    --ink:#f2f2f3; --body:#c3c4c8; --muted:#8a8c93; --faint:#62646b;
+    --brand:#ef6c12; --brand-dim:#b9510b; --brand-soft:rgba(239,108,18,.13);
+    --pos:#3fbf7f; --pos-soft:rgba(63,191,127,.14);
+    --neg:#f0564a; --neg-soft:rgba(240,86,74,.14);
+    --amber:#e3a21c;
+    --c-lookup:#ef6c12; --c-table:#3fbf7f; --c-multihop:#e3a21c; --c-unanswerable:#9b7bf0;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; padding:0 20px 100px; background:var(--bg); color:var(--body);
+    font:15px/1.6 ui-sans-serif,-apple-system,"Segoe UI",Inter,system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap { max-width:900px; margin:0 auto; }
+  .num { font-variant-numeric:tabular-nums; }
+  .mono { font-family:ui-monospace,"SF Mono",Menlo,monospace; }
+
+  header { margin:0 -20px 38px; padding:48px 20px 30px;
+           border-bottom:1px solid var(--rule);
+           background:radial-gradient(1100px 300px at 12% -40%,rgba(239,108,18,.16),transparent 70%); }
+  header .inner { max-width:900px; margin:0 auto; }
+  h1 { font-size:29px; margin:0 0 9px; color:var(--ink); font-weight:650; letter-spacing:-.02em; }
+  header p { margin:0; color:var(--muted); font-size:15px; max-width:64ch; }
+  header .meta { margin-top:18px; font-size:11.5px; color:var(--faint); }
+
+  section { margin:46px 0; }
+  h2 { font-size:19px; margin:0 0 6px; color:var(--ink); font-weight:650; letter-spacing:-.01em; }
+  h2 .eyebrow { display:block; font-size:11px; letter-spacing:.12em; text-transform:uppercase;
+                color:var(--brand); font-weight:600; margin-bottom:6px; }
+  .lede { margin:0 0 20px; color:var(--muted); font-size:14.5px; max-width:68ch; }
+
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(158px,1fr)); gap:11px; }
+  .card { background:var(--panel); border:1px solid var(--rule); border-radius:10px; padding:16px 18px; }
+  .card .k { font-size:11px; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); }
+  .card .v { font-size:28px; margin-top:7px; color:var(--ink); font-weight:650; letter-spacing:-.02em; }
+  .card .n { font-size:12.5px; color:var(--faint); margin-top:3px; }
+  .card.hero { border-color:var(--brand-dim); background:
+      linear-gradient(160deg,var(--brand-soft),var(--panel) 65%); }
+  .card.hero .v { color:var(--brand); }
+  .chip { display:inline-block; padding:1px 8px; border-radius:20px; font-size:11.5px; font-weight:600; }
+  .chip.pos { background:var(--pos-soft); color:var(--pos); }
+  .chip.neg { background:var(--neg-soft); color:var(--neg); }
+  .chip.flat { background:#26262a; color:var(--muted); }
+
+  .panel { background:var(--panel); border:1px solid var(--rule); border-radius:10px; overflow:hidden; }
+  .panel-pad { padding:20px 22px; }
+
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th { text-align:right; font-size:11px; letter-spacing:.07em; text-transform:uppercase;
+       color:var(--muted); font-weight:600; padding:13px 16px; background:var(--panel2);
+       border-bottom:1px solid var(--rule); }
+  th:first-child, td:first-child { text-align:left; }
+  td { padding:12px 16px; border-bottom:1px solid var(--rule); text-align:right; color:var(--body); }
+  tr:last-child td { border-bottom:none; }
+  tfoot td { background:var(--panel2); font-weight:650; color:var(--ink);
+             border-top:1px solid var(--rule); }
+  .catname { display:flex; align-items:center; gap:9px; font-weight:600; color:var(--ink); }
+  .dot { width:9px; height:9px; border-radius:3px; flex:none; }
+
+  .barrow { display:grid; grid-template-columns:120px 1fr 118px; gap:14px; align-items:center;
+            padding:11px 0; }
+  .barlbl { font-size:13.5px; font-weight:600; color:var(--ink); display:flex; align-items:center; gap:8px; }
+  .bartrack { display:flex; flex-direction:column; gap:4px; }
+  .bar { height:11px; border-radius:3px; background:#27272b; position:relative; }
+  .bar i { position:absolute; inset:0 auto 0 0; border-radius:3px; display:block; }
+  .bar.v0 i { background:#4a4a52; }
+  .barnums { font-size:12.5px; color:var(--muted); text-align:right; }
+  .legend { display:flex; gap:18px; font-size:12px; color:var(--muted); margin-bottom:12px; }
+  .legend span { display:flex; align-items:center; gap:6px; }
+  .swatch { width:12px; height:10px; border-radius:2px; }
+
+  .bandwrap { padding:22px; }
+  .bandrow { display:grid; grid-template-columns:150px 1fr 56px; gap:12px; align-items:center;
+             font-size:12.5px; margin:7px 0; }
+  .bandrow .lbl { color:var(--faint); }
+  .bandtrack { height:9px; background:#27272b; border-radius:5px; position:relative; }
+  .bandtrack .span { position:absolute; top:0; bottom:0; background:var(--brand-soft); border-radius:5px; }
+  .bandtrack i { position:absolute; top:-3px; width:4px; height:15px; border-radius:2px; background:var(--brand); }
+  .bandstat { display:flex; gap:26px; padding:16px 22px; background:var(--panel2);
+              border-top:1px solid var(--rule); }
+  .bandstat div { font-size:12px; color:var(--muted); }
+  .bandstat b { display:block; font-size:19px; color:var(--ink); font-weight:650; margin-top:3px; }
+  .bandstat .hl b { color:var(--brand); }
+
+  .split { display:grid; grid-template-columns:1fr 1fr; gap:11px; }
+  .fcard { background:var(--panel); border:1px solid var(--rule); border-radius:10px; padding:18px 20px; }
+  .fcard .k { font-size:12px; color:var(--muted); display:flex; align-items:center; gap:8px; }
+  .fcard .v { font-size:30px; font-weight:650; color:var(--ink); margin:8px 0 2px; }
+  .fcard .n { font-size:12.5px; color:var(--faint); }
+  .fbar { height:6px; border-radius:3px; margin-top:13px; background:#27272b; overflow:hidden; }
+  .fbar i { display:block; height:100%; }
+
+  details { border-bottom:1px solid var(--rule); }
+  details:last-child { border-bottom:none; }
+  summary { cursor:pointer; padding:13px 20px; list-style:none; display:flex; gap:11px;
+            align-items:center; font-size:14px; color:var(--ink); }
+  summary:hover { background:var(--panel2); }
+  summary::-webkit-details-marker { display:none; }
+  summary::before { content:"›"; color:var(--faint); font-size:17px; line-height:1;
+                    transition:transform .15s; flex:none; }
+  details[open] summary::before { transform:rotate(90deg); color:var(--brand); }
+  details[open] summary { background:var(--panel2); }
+  summary .q { flex:1; }
+  .pill { font-size:10.5px; letter-spacing:.05em; text-transform:uppercase; padding:3px 8px;
+          border-radius:20px; font-weight:600; white-space:nowrap; flex:none; }
+  .pill.cat { background:#26262a; color:var(--muted); }
+  .pill.missed { background:var(--neg-soft); color:var(--neg); }
+  .pill.gen { background:rgba(227,162,28,.15); color:var(--amber); }
+  .pill.none { background:rgba(155,123,240,.15); color:var(--c-unanswerable); }
+  .detail { padding:4px 20px 22px 42px; }
+  .detail dt { font-size:10.5px; letter-spacing:.07em; text-transform:uppercase; color:var(--faint);
+               margin-top:15px; font-weight:600; }
+  .detail dd { margin:5px 0 0; font-size:14px; color:var(--body); }
+  .detail .judge { color:var(--neg); }
+
+  .note { background:var(--brand-soft); border-left:3px solid var(--brand); padding:14px 18px;
+          border-radius:0 8px 8px 0; font-size:14px; color:var(--body); margin-top:14px; max-width:70ch; }
+
+  .rej { display:grid; gap:10px; }
+  .rejitem { background:var(--panel); border:1px solid var(--rule); border-left:3px solid var(--neg);
+             border-radius:0 10px 10px 0; padding:15px 18px; }
+  .rejitem .what { font-weight:650; color:var(--ink); font-size:14.5px; }
+  .rejitem .why { color:var(--muted); font-size:14px; margin-top:4px; }
+
+  footer { margin-top:58px; padding-top:20px; border-top:1px solid var(--rule);
+           color:var(--faint); font-size:12.5px; }
+
+  @media (max-width:680px) {
+    .split { grid-template-columns:1fr; }
+    .barrow { grid-template-columns:90px 1fr; }
+    .barrow .barnums { grid-column:2; text-align:left; }
+    .bandrow { grid-template-columns:96px 1fr 48px; }
+    .bandstat { flex-wrap:wrap; gap:16px 22px; }
+    th, td { padding:10px 12px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="inner">
+    <h1>DocIntel — Evaluation Report</h1>
+    <p>Retrieval-augmented QA over versioned PostgreSQL and Kubernetes documentation.
+       Every number below traces to a saved run file and a specific answer.</p>
+    <div class="meta mono" id="meta"></div>
+  </div>
+</header>
+
+<div class="wrap">
+
+<section>
+  <h2><span class="eyebrow">Headline</span>Both pipelines, same questions, same metrics</h2>
+  <p class="lede">v0 is fixed 500-token chunks with dense-only retrieval. v1 adds semantic
+  chunking, section metadata, hybrid retrieval and a query router.</p>
+  <div class="cards" id="cards"></div>
+</section>
+
+<section>
+  <h2><span class="eyebrow">By category</span>Where the difference actually is</h2>
+  <p class="lede">Deltas smaller than the measurement noise floor below are not improvements —
+  they are the same number twice.</p>
+  <div class="legend">
+    <span><i class="swatch" style="background:#4a4a52"></i> v0</span>
+    <span><i class="swatch" style="background:var(--brand)"></i> v1</span>
+  </div>
+  <div class="panel panel-pad" id="bars"></div>
+  <div class="panel" style="margin-top:11px"><table id="cat"></table></div>
+</section>
+
+<section>
+  <h2><span class="eyebrow">Measurement noise</span>What the same code scores twice</h2>
+  <p class="lede">Repeated full-suite runs of the current pipeline. Nothing changed between them
+  except the sampling of the LLM judge. Any claimed gain smaller than this spread is
+  indistinguishable from re-running the same code.</p>
+  <div class="panel">
+    <div class="bandwrap" id="band"></div>
+    <div class="bandstat" id="bandstat"></div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="eyebrow">Failure taxonomy</span>Retrieval problem or generation problem</h2>
+  <p class="lede">Split by whether retrieval returned the source chunk. The two halves need
+  different fixes, and before this split existed the aggregate pointed at the wrong one.</p>
+  <div class="split" id="fail"></div>
+</section>
+
+<section>
+  <h2><span class="eyebrow">Drill-down</span>Every failure, in full</h2>
+  <p class="lede">An aggregate you cannot drill into is not evidence. Each row is a question the
+  current pipeline got wrong, with the expected answer, what the system said, and the judge's
+  reason.</p>
+  <div class="panel" id="drill"></div>
+</section>
+
+<section>
+  <h2><span class="eyebrow">Model comparison</span>Same pipeline, different answering model</h2>
+  <p class="lede">Identical retrieval, identical judge. Only the model generating the answer changes.</p>
+  <div class="panel"><table id="models"></table></div>
+  <div class="note" id="modelnote"></div>
+</section>
+
+<section>
+  <h2><span class="eyebrow">Negative results</span>Measured and rejected</h2>
+  <p class="lede">Built, measured, not shipped. Recorded because what did not work is as much a
+  result as what did.</p>
+  <div class="rej" id="rejected"></div>
+</section>
+
+<footer>
+  <div>Generated from saved evaluation runs.</div>
+  <div class="mono" id="files" style="margin-top:4px"></div>
+</footer>
+
+</div>
+
+<script>
+const DATA = __DATA__;
+const CCOL = { lookup:"var(--c-lookup)", table:"var(--c-table)",
+               multihop:"var(--c-multihop)", unanswerable:"var(--c-unanswerable)" };
+const f3 = v => v == null ? "—" : v.toFixed(3);
+const esc = s => (s ?? "").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+
+function chip(a, b, invert) {
+  if (a == null || b == null) return '<span class="chip flat">—</span>';
+  const d = b - a;
+  if (Math.abs(d) < 0.0005) return '<span class="chip flat">no change</span>';
+  const good = invert ? d < 0 : d > 0;
+  return `<span class="chip ${good?"pos":"neg"}">${d>0?"+":""}${d.toFixed(3)}</span>`;
+}
+
+const o0 = DATA.v0.summary.overall, o1 = DATA.v1.summary.overall;
+const tokDelta = 100*(DATA.v1.tokens - DATA.v0.tokens)/DATA.v0.tokens;
+const latDelta = 100*(o1.p95_latency - o0.p95_latency)/o0.p95_latency;
+
+document.getElementById("meta").textContent =
+  `${DATA.generated}  ·  ${o1.n} questions  ·  v0 ${DATA.v0.file}  ·  v1 ${DATA.v1.file}`;
+document.getElementById("files").textContent = `${DATA.v0.file} · ${DATA.v1.file}`;
+
+document.getElementById("cards").innerHTML = [
+  { hero:1, k:"Accuracy — v1", v:f3(o1.accuracy),
+    n:`v0 ${f3(o0.accuracy)} · ${chip(o0.accuracy,o1.accuracy)}` },
+  { k:"Generation tokens", v:(DATA.v1.tokens/1000).toFixed(0)+"k",
+    n:`v0 ${(DATA.v0.tokens/1000).toFixed(0)}k · <b style="color:${tokDelta<0?"var(--pos)":"var(--neg)"}">${tokDelta>0?"+":""}${tokDelta.toFixed(0)}%</b>` },
+  { k:"p95 latency", v:(o1.p95_latency/1000).toFixed(1)+"s",
+    n:`v0 ${(o0.p95_latency/1000).toFixed(1)}s · <b style="color:${latDelta<0?"var(--pos)":"var(--neg)"}">${latDelta>0?"+":""}${latDelta.toFixed(0)}%</b>` },
+  { k:"Faithfulness", v:f3(o1.faithfulness), n:`v0 ${f3(o0.faithfulness)}` },
+  { k:"Citation validity", v:f3(o1.citation), n:"cited ids present in context" },
+].map(c => `<div class="card ${c.hero?"hero":""}"><div class="k">${c.k}</div>
+  <div class="v num">${c.v}</div><div class="n">${c.n}</div></div>`).join("");
+
+document.getElementById("bars").innerHTML = DATA.categories.map(cat => {
+  const a = DATA.v0.summary[cat], b = DATA.v1.summary[cat];
+  if (!a && !b) return "";
+  const av = a?.accuracy ?? 0, bv = b?.accuracy ?? 0;
+  return `<div class="barrow">
+    <div class="barlbl"><i class="dot" style="background:${CCOL[cat]}"></i>${cat}</div>
+    <div class="bartrack">
+      <div class="bar v0"><i style="width:${av*100}%"></i></div>
+      <div class="bar"><i style="width:${bv*100}%;background:${CCOL[cat]}"></i></div>
+    </div>
+    <div class="barnums num">${f3(av)} → <b style="color:var(--ink)">${f3(bv)}</b></div>
+  </div>`;
+}).join("");
+
+let rows = `<thead><tr><th>Category</th><th>n</th><th>v0</th><th>v1</th><th>Change</th></tr></thead><tbody>`;
+for (const cat of DATA.categories) {
+  const a = DATA.v0.summary[cat], b = DATA.v1.summary[cat];
+  if (!a && !b) continue;
+  rows += `<tr><td><span class="catname"><i class="dot" style="background:${CCOL[cat]}"></i>${cat}</span></td>
+    <td class="num">${(b||a).n}</td><td class="num">${f3(a?.accuracy)}</td>
+    <td class="num"><b style="color:var(--ink)">${f3(b?.accuracy)}</b></td>
+    <td>${chip(a?.accuracy,b?.accuracy)}</td></tr>`;
+}
+rows += `</tbody><tfoot><tr><td>Overall</td><td class="num">${o1.n}</td>
+  <td class="num">${f3(o0.accuracy)}</td><td class="num">${f3(o1.accuracy)}</td>
+  <td>${chip(o0.accuracy,o1.accuracy)}</td></tr></tfoot>`;
+document.getElementById("cat").innerHTML = rows;
+
+const vs = DATA.variance.map(v => v.accuracy);
+if (vs.length) {
+  const lo=Math.min(...vs), hi=Math.max(...vs);
+  const mean = vs.reduce((a,b)=>a+b,0)/vs.length;
+  const pad=0.025, min=lo-pad, span=(hi+pad)-min;
+  const x = v => (v-min)/span*100;
+  document.getElementById("band").innerHTML = DATA.variance.map(v =>
+    `<div class="bandrow"><div class="lbl mono">${v.run.replace(/^v\d_/,"")}</div>
+     <div class="bandtrack"><span class="span" style="left:${x(lo)}%;width:${x(hi)-x(lo)}%"></span>
+     <i style="left:${x(v.accuracy)}%"></i></div>
+     <div class="num" style="text-align:right;color:var(--ink)">${v.accuracy.toFixed(3)}</div></div>`).join("");
+  document.getElementById("bandstat").innerHTML =
+    `<div>Runs<b class="num">${vs.length}</b></div>
+     <div>Mean<b class="num">${mean.toFixed(3)}</b></div>
+     <div>Low<b class="num">${lo.toFixed(3)}</b></div>
+     <div>High<b class="num">${hi.toFixed(3)}</b></div>
+     <div class="hl">Spread<b class="num">±${((hi-lo)/2).toFixed(3)}</b></div>`;
+}
+
+const f1 = DATA.v1.failures, f0 = DATA.v0.failures;
+const tot = f1.total || 1;
+document.getElementById("fail").innerHTML = [
+  { k:"Source chunk not retrieved", sub:"retrieval problem", v:f1.missed_source,
+    was:f0.missed_source, col:"var(--neg)" },
+  { k:"Retrieved, answered wrong", sub:"generation problem", v:f1.retrieved_wrong,
+    was:f0.retrieved_wrong, col:"var(--amber)" },
+].map(c => `<div class="fcard">
+    <div class="k"><i class="dot" style="background:${c.col}"></i>${c.k}</div>
+    <div class="v num">${c.v}<span style="font-size:15px;color:var(--faint);font-weight:400"> / ${f1.total}</span></div>
+    <div class="n">${c.sub} · v0 had ${c.was}</div>
+    <div class="fbar"><i style="width:${c.v/tot*100}%;background:${c.col}"></i></div>
+  </div>`).join("");
+
+document.getElementById("drill").innerHTML = f1.items.map(it => {
+  const [cls, lbl] = it.source_retrieved === false ? ["missed","missed source"]
+                   : it.source_retrieved === true ? ["gen","retrieved ok"]
+                   : ["none","no source"];
+  return `<details><summary>
+      <span class="pill cat">${it.category}</span>
+      <span class="q">${esc(it.question)}</span>
+      <span class="pill ${cls}">${lbl}</span></summary>
+    <dl class="detail">
+      <dt>Expected</dt><dd>${esc(it.expected)}</dd>
+      <dt>System answer</dt><dd>${esc(it.actual)}</dd>
+      <dt>Judge</dt><dd class="judge">${esc(it.reason)}</dd>
+    </dl></details>`;
+}).join("");
+
+const mc = DATA.notes.models;
+if (mc && mc.rows) {
+  const cols = mc.columns;
+  document.getElementById("models").innerHTML =
+    `<thead><tr><th>Model</th>${cols.map(c=>`<th>${c}</th>`).join("")}<th>Hosting</th></tr></thead>
+     <tbody>${mc.rows.map(r=>`<tr>
+        <td style="color:var(--ink);font-weight:600">${r.name}</td>
+        ${cols.map(c=>`<td class="num">${r.scores[c] ?? "—"}</td>`).join("")}
+        <td style="color:var(--faint);font-size:13px">${r.hosting}</td></tr>`).join("")}</tbody>`;
+  document.getElementById("modelnote").textContent = mc.note || "";
+}
+
+document.getElementById("rejected").innerHTML = (DATA.notes.rejected||[]).map(r =>
+  `<div class="rejitem"><div class="what">${esc(r.what)}</div>
+   <div class="why">${esc(r.why)}</div></div>`).join("");
+</script>
+</body>
+</html>

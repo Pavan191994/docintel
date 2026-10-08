@@ -28,7 +28,9 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
-    volumes: ["./src:/app/src", "./data:/app/data"]
+    # eval mounted read-only — the dashboard is regenerated on the host by
+    # scripts/build_eval_dashboard.py, and the container only ever serves it.
+    volumes: ["./src:/app/src", "./data:/app/data", "./eval:/app/eval:ro"]
 
 volumes:
   pgdata:

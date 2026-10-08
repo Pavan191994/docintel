@@ -1,0 +1,49 @@
+{
+  "models": {
+    "columns": ["lookup", "unanswerable"],
+    "rows": [
+      {
+        "name": "gpt-4o-mini",
+        "scores": { "lookup": "0.93", "unanswerable": "0.86" },
+        "hosting": "OpenAI API"
+      },
+      {
+        "name": "Ministral 3 14B",
+        "scores": { "lookup": "0.86", "unanswerable": "0.71" },
+        "hosting": "Mistral API"
+      },
+      {
+        "name": "Qwen3-8B",
+        "scores": { "lookup": "0.93", "unanswerable": "0.62" },
+        "hosting": "self-hosted, vLLM on an L40S"
+      }
+    ],
+    "note": "A small self-hosted model matches the API on extraction and loses badly on refusal. Both open models failed the same way: asked about an API removed from the corpus, they answered from pretraining instead of saying the documentation does not cover it. For a system whose premise is version-awareness, that is the failure that matters."
+  },
+  "rejected": [
+    {
+      "what": "Cross-encoder reranker (bge-reranker-base)",
+      "why": "zero accuracy gain, 400ms added per query, and table questions got worse. Removed."
+    },
+    {
+      "what": "Query decomposition for multi-hop",
+      "why": "killed before building. Failures did not correlate with missing chunks — 8 of 20 questions passed with only one of two source chunks retrieved, 2 passed with neither, and one failed with both present. It would have fixed a bottleneck that was not binding."
+    },
+    {
+      "what": "Grounding-check guardrail",
+      "why": "hallucinations scored 1.0 because they were faithfully grounded in deprecation notices. No threshold separated them from the correct answers."
+    },
+    {
+      "what": "Deprecation-aware prompt",
+      "why": "cost 4 accuracy points. The model hedged instead of refusing."
+    },
+    {
+      "what": "Separate 'table' retrieval route",
+      "why": "the classifier could not separate it from simple lookups, and reading the misroutes, it was right not to. The labels reflected how each question was generated, not how it should be retrieved."
+    },
+    {
+      "what": "Routing hard questions to a stronger model",
+      "why": "GPT-4o scored lower than GPT-4o-mini on multi-hop, at roughly 3x the latency. Capability was not the constraint."
+    }
+  ]
+}
